@@ -95,8 +95,8 @@ When `web/pnpm-lock.yaml` changes, update the `hash` in `nix/package.nix` (set i
   in the Downloads history (newest 500) until you clear them.
 - **Bulk clone** — the clone box on the search page takes one repo per line (`owner/name` or a
   Hugging Face / Kaggle / GitHub URL; blank lines and `#` comments are ignored), or load a `.txt`
-  of them. Each line becomes a download job for **every** file in the repo (no relevance filter);
-  lines that fail stay in the box with the error.
+  of them. Each line becomes a download job (weights + configs/tokenizer for safetensors models,
+  every file for datasets); lines that fail stay in the box with the error.
 - **Library** — what is on disk, its size, an estimated VRAM footprint (weight bytes; excludes
   KV-cache/activation overhead), and the bare-metal command to serve it (`vllm serve <dir>` or
   `llama-server -m <file>`). Delete removes the directory.

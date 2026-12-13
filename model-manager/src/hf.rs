@@ -60,7 +60,15 @@ impl ModelKind {
             ModelKind::Dataset => name != ".gitattributes",
             ModelKind::Gguf => lower.ends_with(".gguf"),
             ModelKind::Safetensors => {
+                let root_auto_map_py = !lower.contains('/')
+                    && lower.ends_with(".py")
+                    && (name.starts_with("configuration_")
+                        || name.starts_with("modeling_")
+                        || name.starts_with("tokenization_")
+                        || name.starts_with("processing_"));
                 lower.ends_with(".safetensors")
+                    || lower.ends_with(".safetensors.index.json")
+                    || root_auto_map_py
                     || matches!(
                         name,
                         "config.json"
@@ -69,11 +77,16 @@ impl ModelKind {
                             | "tokenizer.model"
                             | "tokenizer_config.json"
                             | "special_tokens_map.json"
+                            | "added_tokens.json"
                             | "preprocessor_config.json"
+                            | "video_preprocessor_config.json"
                             | "processor_config.json"
                             | "chat_template.jinja"
                             | "chat_template.json"
-                            | "model.safetensors.index.json"
+                            | "quantize_config.json"
+                            | "hf_quant_config.json"
+                            | "params.json"
+                            | "tekken.json"
                             | "vocab.json"
                             | "merges.txt"
                     )
@@ -176,6 +189,13 @@ impl HfClient {
     }
 
     async fn get_json<T: serde::de::DeserializeOwned>(&self, url: &str) -> AppResult<T> {
+        Ok(self.get_json_with_next(url).await?.0)
+    }
+
+    async fn get_json_with_next<T: serde::de::DeserializeOwned>(
+        &self,
+        url: &str,
+    ) -> AppResult<(T, Option<String>)> {
         let resp = self.authorize(self.http.get(url)).send().await?;
         let status = resp.status();
         if !status.is_success() {
@@ -189,7 +209,8 @@ impl HfClient {
                 _ => AppError::Upstream(format!("{status}: {snippet}")),
             });
         }
-        Ok(resp.json::<T>().await?)
+        let next = next_link(resp.headers());
+        Ok((resp.json::<T>().await?, next))
     }
 
     /// Full-text search, restricted to repos that carry the requested flavour.
@@ -226,20 +247,26 @@ impl HfClient {
         Ok(raw.into())
     }
 
-    /// Recursive file listing with real (LFS-aware) sizes.
+    /// Recursive file listing with real (LFS-aware) sizes, following Hub pagination.
     pub async fn list_files(
         &self,
         repo_id: &str,
         revision: &str,
         kind: ModelKind,
     ) -> AppResult<Vec<RepoFile>> {
-        let url = format!(
-            "{HF_ENDPOINT}/api/{}/{}/tree/{}?recursive=true&expand=true",
+        let mut next = Some(format!(
+            "{HF_ENDPOINT}/api/{}/{}/tree/{}?recursive=true",
             kind.api_segment(),
             repo_id,
             urlencoding::encode(revision)
-        );
-        let raw: Vec<RawTreeEntry> = self.get_json(&url).await?;
+        ));
+        let mut raw = Vec::new();
+        for _ in 0..500 {
+            let Some(url) = next else { break };
+            let (page, next_url): (Vec<RawTreeEntry>, _) = self.get_json_with_next(&url).await?;
+            raw.extend(page);
+            next = next_url;
+        }
         let mut files: Vec<RepoFile> = raw
             .into_iter()
             .filter(|e| e.kind == "file")
@@ -275,6 +302,33 @@ impl HfClient {
     }
 }
 
+/// Extract the `rel="next"` URL from RFC 8288 `Link` headers, restricted to `HF_ENDPOINT`
+/// so `HF_TOKEN` is never forwarded off-origin.
+fn next_link(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    for value in headers.get_all(reqwest::header::LINK) {
+        let Ok(mut rest) = value.to_str() else { continue };
+        while let Some((_, after_open)) = rest.split_once('<') {
+            let Some((raw_url, after_close)) = after_open.split_once('>') else { break };
+            let params_end = after_close.find(',').unwrap_or(after_close.len());
+            let params = &after_close[..params_end];
+            rest = &after_close[params_end..];
+            let is_next = params.split(';').skip(1).map(str::trim).any(|p| {
+                p.eq_ignore_ascii_case("rel=\"next\"") || p.eq_ignore_ascii_case("rel=next")
+            });
+            if is_next {
+                let url = raw_url.trim();
+                if url.starts_with(HF_ENDPOINT) && url[HF_ENDPOINT.len()..].starts_with('/') {
+                    return Some(url.to_string());
+                }
+                if url.starts_with('/') && !url.starts_with("//") {
+                    return Some(format!("{HF_ENDPOINT}{url}"));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Reject anything that is not a plain `owner/name` (or bare `name`) repo id.
 pub fn validate_repo_id(repo_id: &str) -> AppResult<()> {
     let ok = !repo_id.is_empty()
@@ -285,4 +339,78 @@ pub fn validate_repo_id(repo_id: &str) -> AppResult<()> {
         && repo_id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
         && !repo_id.contains("..");
     ok.then_some(()).ok_or_else(|| AppError::BadRequest(format!("invalid repo id: {repo_id:?}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::header::{HeaderMap, HeaderValue, LINK};
+
+    #[test]
+    fn parses_next_link_and_rejects_off_origin() {
+        let mut h = HeaderMap::new();
+        h.insert(
+            LINK,
+            HeaderValue::from_static(
+                "<https://huggingface.co/api/models/a/b/tree/main?cursor=prev>; rel=\"prev\", \
+                 <https://huggingface.co/api/models/a/b/tree/main?cursor=abc%3D>; rel=\"next\"",
+            ),
+        );
+        assert_eq!(
+            next_link(&h).as_deref(),
+            Some("https://huggingface.co/api/models/a/b/tree/main?cursor=abc%3D")
+        );
+
+        let mut rel = HeaderMap::new();
+        rel.insert(LINK, HeaderValue::from_static("</api/models/a/b/tree/main?c=1>; rel=next"));
+        assert_eq!(
+            next_link(&rel).as_deref(),
+            Some("https://huggingface.co/api/models/a/b/tree/main?c=1")
+        );
+
+        for bad in [
+            "<https://evil.example/api>; rel=\"next\"",
+            "<https://huggingface.co.evil.example/api>; rel=\"next\"",
+            "<//evil.example/api>; rel=\"next\"",
+            "<https://huggingface.co/api/models/a/b>; rel=\"prev\"",
+        ] {
+            let mut m = HeaderMap::new();
+            m.insert(LINK, HeaderValue::from_static(bad));
+            assert_eq!(next_link(&m), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn safetensors_wants_weights_configs_and_root_custom_code() {
+        for wanted in [
+            "config.json",
+            "added_tokens.json",
+            "generation_config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "vocab.json",
+            "merges.txt",
+            "model.safetensors.index.json",
+            "consolidated.safetensors.index.json",
+            "model-00001-of-00006.safetensors",
+            "hf_quant_config.json",
+            "quantize_config.json",
+            "modeling_nemotron.py",
+            "configuration_nemotron.py",
+        ] {
+            assert!(ModelKind::Safetensors.wants(wanted), "{wanted}");
+        }
+
+        for extra in [
+            ".gitattributes",
+            "README.md",
+            "pytorch_model.bin",
+            "evaluation/arguments.py",
+            "evaluation/modeling_helper.py",
+            "evaluation/data/gpqa/gpqa_test.json",
+        ] {
+            assert!(!ModelKind::Safetensors.wants(extra), "{extra}");
+        }
+    }
 }
