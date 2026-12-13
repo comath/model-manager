@@ -84,9 +84,9 @@ When `web/pnpm-lock.yaml` changes, update the `hash` in `nix/package.nix` (set i
 ## What it does
 
 - **Discover** — Hub search filtered to the chosen format, sorted by downloads.
-- **Pick files** — the file list is pre-checked with exactly what the runtime needs
-  (weights + tokenizer/config for vLLM, the `.gguf` you choose for llama.cpp); tick
-  *show all files* for the rest.
+- **Pick files** — for safetensors models and datasets, every file in the repo is pre-checked by
+  default; for GGUF repos, pick the `.gguf` quantisation you want (tick *show all files* for the
+  rest).
 - **Download** — up to `MODEL_MANAGER_MAX_DOWNLOADS` files at once across all jobs, resumable (`*.part` sidecars, HTTP `Range`),
   cancellable, with per-file progress streamed to the browser over SSE.
 - **Survives restarts** — jobs are kept in SQLite (`<data>/model-manager.sqlite`). After a
@@ -95,8 +95,8 @@ When `web/pnpm-lock.yaml` changes, update the `hash` in `nix/package.nix` (set i
   in the Downloads history (newest 500) until you clear them.
 - **Bulk clone** — the clone box on the search page takes one repo per line (`owner/name` or a
   Hugging Face / Kaggle / GitHub URL; blank lines and `#` comments are ignored), or load a `.txt`
-  of them. Each line becomes a download job (weights + configs/tokenizer for safetensors models,
-  every file for datasets); lines that fail stay in the box with the error.
+  of them. Each line becomes a download job for **every** file in the repo (no relevance filter);
+  lines that fail stay in the box with the error.
 - **Library** — what is on disk, its size, an estimated VRAM footprint (weight bytes; excludes
   KV-cache/activation overhead), and the bare-metal command to serve it (`vllm serve <dir>` or
   `llama-server -m <file>`). Delete removes the directory.

@@ -158,9 +158,8 @@ struct CloneRequest {
     store: Option<String>,
 }
 
-/// One-shot "give me this repo" (the bulk clone box): resolve it and download every relevant file
-/// in it (all runtime weights/configs for safetensors models; every file for datasets). GitHub
-/// repos are cloned whole with git, so they skip the file listing.
+/// One-shot "give me this repo" (the bulk clone box): resolve it and download every file in it.
+/// GitHub repos are cloned whole with git, so they skip the file listing.
 ///
 /// The provider must be explicit: either a URL that names it, or `source` in the request. A bare
 /// `owner/name` is ambiguous (the same id can exist on several sites), so we never guess.
@@ -218,18 +217,7 @@ async fn clone_repo(
     } else {
         let (_, revision, files) =
             fetch_repo(&mgr, kind, source, &parsed.repo_id, requested.as_deref()).await?;
-        let relevant: Vec<(String, u64)> =
-            files.into_iter().filter(|f| f.relevant).map(|f| (f.path, f.size)).collect();
-        if relevant.is_empty() {
-            return Err(AppError::BadRequest(match kind {
-                ModelKind::Safetensors => format!(
-                    "no safetensors files in {} (if it's a GGUF repo, open it and pick a quantisation; if it's a dataset, use its /datasets/ URL)",
-                    parsed.repo_id
-                ),
-                _ => format!("no files found in {}", parsed.repo_id),
-            }));
-        }
-        (revision, relevant)
+        (revision, files.into_iter().map(|f| (f.path, f.size)).collect())
     };
     let job = mgr
         .enqueue(NewJob {

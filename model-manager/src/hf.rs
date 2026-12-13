@@ -57,40 +57,8 @@ impl ModelKind {
         let lower = path.to_ascii_lowercase();
         let name = lower.rsplit('/').next().unwrap_or(&lower);
         match self {
-            ModelKind::Dataset => name != ".gitattributes",
+            ModelKind::Safetensors | ModelKind::Dataset => name != ".gitattributes",
             ModelKind::Gguf => lower.ends_with(".gguf"),
-            ModelKind::Safetensors => {
-                let root_auto_map_py = !lower.contains('/')
-                    && lower.ends_with(".py")
-                    && (name.starts_with("configuration_")
-                        || name.starts_with("modeling_")
-                        || name.starts_with("tokenization_")
-                        || name.starts_with("processing_"));
-                lower.ends_with(".safetensors")
-                    || lower.ends_with(".safetensors.index.json")
-                    || root_auto_map_py
-                    || matches!(
-                        name,
-                        "config.json"
-                            | "generation_config.json"
-                            | "tokenizer.json"
-                            | "tokenizer.model"
-                            | "tokenizer_config.json"
-                            | "special_tokens_map.json"
-                            | "added_tokens.json"
-                            | "preprocessor_config.json"
-                            | "video_preprocessor_config.json"
-                            | "processor_config.json"
-                            | "chat_template.jinja"
-                            | "chat_template.json"
-                            | "quantize_config.json"
-                            | "hf_quant_config.json"
-                            | "params.json"
-                            | "tekken.json"
-                            | "vocab.json"
-                            | "merges.txt"
-                    )
-            }
         }
     }
 }
@@ -381,36 +349,20 @@ mod tests {
     }
 
     #[test]
-    fn safetensors_wants_weights_configs_and_root_custom_code() {
+    fn safetensors_wants_every_repo_file() {
         for wanted in [
             "config.json",
             "added_tokens.json",
-            "generation_config.json",
-            "tokenizer.json",
-            "tokenizer_config.json",
-            "special_tokens_map.json",
-            "vocab.json",
-            "merges.txt",
-            "model.safetensors.index.json",
-            "consolidated.safetensors.index.json",
+            "encoding_qwen4.py",
+            "modeling_qwen4.py",
+            "qwen.tiktoken",
+            "README.md",
+            "assets/chat_template.jinja",
+            "evaluation/data/gpqa/gpqa_test.json",
             "model-00001-of-00006.safetensors",
-            "hf_quant_config.json",
-            "quantize_config.json",
-            "modeling_nemotron.py",
-            "configuration_nemotron.py",
         ] {
             assert!(ModelKind::Safetensors.wants(wanted), "{wanted}");
         }
-
-        for extra in [
-            ".gitattributes",
-            "README.md",
-            "pytorch_model.bin",
-            "evaluation/arguments.py",
-            "evaluation/modeling_helper.py",
-            "evaluation/data/gpqa/gpqa_test.json",
-        ] {
-            assert!(!ModelKind::Safetensors.wants(extra), "{extra}");
-        }
+        assert!(!ModelKind::Safetensors.wants(".gitattributes"));
     }
 }
