@@ -7,6 +7,7 @@
   rustPlatform,
   callPackage,
   stdenvNoCC,
+  cacert,
   nodejs,
   pnpm_11,
   fetchPnpmDeps,
@@ -61,6 +62,7 @@ rustPlatform.buildRustPackage {
   inherit version;
   src = callPackage ./workspace-src.nix { };
   cargoLock.lockFile = ../Cargo.lock;
+  nativeCheckInputs = [ cacert ];
   cargoBuildFlags = [
     "-p"
     "model-manager"

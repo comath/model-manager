@@ -3,6 +3,7 @@
   lib,
   rustPlatform,
   callPackage,
+  cacert,
 }:
 
 rustPlatform.buildRustPackage {
@@ -10,6 +11,7 @@ rustPlatform.buildRustPackage {
   version = (lib.importTOML ../normalize_agent/Cargo.toml).package.version;
   src = callPackage ./workspace-src.nix { };
   cargoLock.lockFile = ../Cargo.lock;
+  nativeCheckInputs = [ cacert ];
   cargoBuildFlags = [
     "-p"
     "normalize-agent"
